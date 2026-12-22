@@ -1,0 +1,62 @@
+{
+  "users": [
+    {
+      "id": "u_user",
+      "name": "User Demo",
+      "firstName": "User",
+      "lastName": "Demo",
+      "email": "user@local.demo",
+      "password": "password123",
+      "role": "user",
+      "bio": "Звичайний користувач"
+    },
+    {
+      "id": "u_admin",
+      "name": "Admin Demo",
+      "firstName": "Admin",
+      "lastName": "Demo",
+      "email": "admin@local.demo",
+      "password": "password123",
+      "role": "admin",
+      "bio": "Модератор контенту"
+    },
+    {
+      "id": "u_1797909513048",
+      "name": "Олена",
+      "firstName": "Олена",
+      "email": "helen.kravtsova87@gmail.com",
+      "role": "admin",
+      "emailVerified": true,
+      "bio": "",
+      "passwordHash": "scrypt$5b2016476a60b17c151c42944df6f800$09b649fdb4c2f2a3b89dd0f0b2a195b33072789fe4269629184df159733fd6f4edea0070bf081c4ad8f1ba0a1f7c91e923eeacb90b092c127af98e7bd9881546"
+    },
+    {
+      "id": "u_1797909560207",
+      "name": "Helen Kravtsova",
+      "firstName": "Helen",
+      "lastName": "Kravtsova",
+      "email": "helen.k.designing@gmail.com",
+      "password": "098765",
+      "role": "developer",
+      "emailVerified": true,
+      "bio": ""
+    },
+    {
+      "id": "u_1797966987056",
+      "name": "hhdjf",
+      "firstName": "hhdjf",
+      "email": "demarko.helen@gmail.com",
+      "passwordHash": "scrypt$5caa5a1ae68df6866ebd98de399b6cd2$dbb046f04846104d0719da79c583213e3642269dfe5b43b87d1206137917899b5104cbb3793d3fb28cab8b0404fa5cf3bea567cb901160b616f06d1ef5684edb",
+      "role": "user",
+      "emailVerified": true,
+      "bio": ""
+    }
+  ],
+  "posts": [
+    {
+      "id": "post_1",
+      "title": "Перший пост з Express API",
+      "excerpt": "Перевірка проксі /api -> localhost:3000"
+    }
+  ]
+}
