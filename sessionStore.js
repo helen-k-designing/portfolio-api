@@ -70,16 +70,22 @@ function pruneExpired(now = Date.now()) {
 }
 
 async function persistToDisk() {
-  const payload = {
-    refreshTokens,
-    emailVerifications,
-  };
-  await fs.writeFile(SESSIONS_PATH, JSON.stringify(payload, null, 2), 'utf8');
+  const payload = JSON.stringify(
+    {
+      refreshTokens,
+      emailVerifications,
+    },
+    null,
+    2
+  );
+  const tempPath = `${SESSIONS_PATH}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  await fs.writeFile(tempPath, payload, 'utf8');
+  await fs.rename(tempPath, SESSIONS_PATH);
 }
 
 function enqueueStoreWrite(mutator) {
   writeQueue = writeQueue.then(async () => {
-    pruneExpired();
+    pruneExpired(Date.now());
     const result = await mutator();
     await persistToDisk();
     return result;
@@ -91,14 +97,16 @@ export function startSessionCleanup() {
   if (cleanupTimer) return;
 
   cleanupTimer = setInterval(() => {
-    writeQueue = writeQueue.then(async () => {
-      const changedPersistent = pruneExpired();
-      if (changedPersistent) {
-        await persistToDisk();
-      }
-    }).catch((err) => {
-      console.warn('[SESSION_STORE] Cleanup error:', err?.message || err);
-    });
+    writeQueue = writeQueue
+      .then(async () => {
+        const changedPersistent = pruneExpired(Date.now());
+        if (changedPersistent) {
+          await persistToDisk();
+        }
+      })
+      .catch((err) => {
+        console.warn('[SESSION_STORE] Cleanup error:', err?.message || err);
+      });
   }, CLEANUP_INTERVAL_MS);
 
   cleanupTimer.unref?.();
@@ -128,7 +136,7 @@ export async function initSessionStore() {
     await persistToDisk();
   }
 
-  const changedPersistent = pruneExpired();
+  const changedPersistent = pruneExpired(Date.now());
   if (changedPersistent) {
     await persistToDisk();
   }
@@ -249,9 +257,16 @@ export async function createOtpRecord(email, now = Date.now()) {
   return { code, expiresAt, resendAvailableAt };
 }
 
-export async function verifyAndConsumeOtp(email, code, mode, now = Date.now()) {
+export async function verifyAndConsumeOtp(
+  email,
+  code,
+  mode,
+  now = Date.now(),
+  options = {}
+) {
   const normalizedEmail = String(email || '').trim().toLowerCase();
   const normalizedCode = String(code || '').trim();
+  const allowStubBypass = Boolean(options.allowStubBypass);
 
   pruneExpired(now);
   const record = emailVerifications.find(
@@ -267,7 +282,7 @@ export async function verifyAndConsumeOtp(email, code, mode, now = Date.now()) {
   }
 
   const isCodeValid =
-    mode === 'stub'
+    mode === 'stub' && allowStubBypass
       ? /^\d{6}$/.test(normalizedCode) || normalizedCode === 'stub-demo'
       : verifyOtpCode(normalizedCode, record.salt, record.codeHash);
 

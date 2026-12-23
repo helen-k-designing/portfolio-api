@@ -29,6 +29,13 @@ const PORT = Number(process.env.PORT) || 3000;
 
 const ALLOWED_ROLES = ['user', 'admin', 'developer'];
 const MANAGER_ROLES = ['admin', 'developer'];
+const ALLOWED_CATEGORIES = ['frontend', 'design', 'career'];
+const CATEGORY_LABELS = new Map([
+  ['frontend', 'Frontend'],
+  ['design', 'Дизайн та UI'],
+  ['career', 'Кар’єрний шлях'],
+]);
+
 const REFRESH_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_COVER_BYTES = 5 * 1024 * 1024;
 const ALLOWED_COVER_MIMES = new Map([
@@ -71,6 +78,7 @@ const ALLOWED_ORIGINS = (() => {
 
 const app = express();
 app.disable('x-powered-by');
+app.set('trust proxy', 1);
 
 function isOriginAllowed(origin) {
   if (!origin) return false;
@@ -144,7 +152,7 @@ app.use(
   })
 );
 app.use(verifyCookieCsrfOrigin);
-app.use(express.json({ limit: '256kb' }));
+app.use(express.json({ limit: '512kb' }));
 
 app.use(
   '/uploads',
@@ -258,14 +266,125 @@ async function readDb() {
   }
 }
 
+async function writeDbAtomic(db) {
+  const payload = JSON.stringify(db, null, 2);
+  const tempPath = `${DB_PATH}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  await fs.writeFile(tempPath, payload, 'utf8');
+  await fs.rename(tempPath, DB_PATH);
+}
+
 function updateDb(mutator) {
-  writeQueue = writeQueue.then(async () => {
+  const nextWrite = writeQueue.then(async () => {
     const db = await readDb();
     const result = await mutator(db);
-    await fs.writeFile(DB_PATH, JSON.stringify(db, null, 2), 'utf8');
+    await writeDbAtomic(db);
     return result;
   });
-  return writeQueue;
+  writeQueue = nextWrite.catch(() => {});
+  return nextWrite;
+}
+
+function normalizeContentParagraphs(rawContent, fallbackExcerpt = '') {
+  if (Array.isArray(rawContent)) {
+    const cleaned = rawContent
+      .map((item) => String(item ?? '').trim())
+      .filter(Boolean);
+    if (cleaned.length > 0) return cleaned;
+  } else if (typeof rawContent === 'string') {
+    const cleaned = rawContent
+      .split(/\n\s*\n/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+    if (cleaned.length > 0) return cleaned;
+  }
+  return fallbackExcerpt ? [fallbackExcerpt] : [];
+}
+
+function normalizeCategory(rawCategory) {
+  const value = String(rawCategory || 'frontend').trim().toLowerCase();
+  return ALLOWED_CATEGORIES.includes(value) ? value : 'frontend';
+}
+
+function normalizeTags(rawTags) {
+  if (Array.isArray(rawTags)) {
+    return rawTags
+      .map((tag) => String(tag ?? '').replace(/^#/, '').trim())
+      .filter(Boolean);
+  }
+  if (typeof rawTags === 'string') {
+    return rawTags
+      .split(',')
+      .map((tag) => tag.replace(/^#/, '').trim())
+      .filter(Boolean);
+  }
+  return [];
+}
+
+function calculateReadTime(paragraphs, rawReadTime) {
+  if (typeof rawReadTime === 'string' && rawReadTime.trim()) {
+    return rawReadTime.trim();
+  }
+  const wordsCount = paragraphs
+    .join(' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean).length;
+  const minutes = Math.max(1, Math.round(wordsCount / 180));
+  return `${minutes} хв`;
+}
+
+function formatUkDate(isoOrDate) {
+  const parsed = isoOrDate ? new Date(isoOrDate) : new Date();
+  if (Number.isNaN(parsed.getTime())) {
+    return new Intl.DateTimeFormat('uk-UA', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    }).format(new Date());
+  }
+  return new Intl.DateTimeFormat('uk-UA', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  }).format(parsed);
+}
+
+function normalizePostRecord(post) {
+  const excerpt = String(post?.excerpt || '').trim();
+  const content = normalizeContentParagraphs(post?.content, excerpt);
+  const category = normalizeCategory(post?.category);
+  const categoryLabel =
+    String(post?.categoryLabel || '').trim() ||
+    CATEGORY_LABELS.get(category) ||
+    'Frontend';
+  const tags = normalizeTags(post?.tags);
+  const likes = Math.max(0, Number(post?.likes) || 0);
+  const createdAt = post?.createdAt || new Date().toISOString();
+
+  return {
+    id: post.id,
+    title: String(post?.title || '').trim(),
+    excerpt: excerpt || content[0] || '',
+    content,
+    codeSnippet:
+      typeof post?.codeSnippet === 'string' && post.codeSnippet.trim()
+        ? post.codeSnippet
+        : undefined,
+    category,
+    categoryLabel,
+    date: String(post?.date || '').trim() || formatUkDate(createdAt),
+    readTime: calculateReadTime(content, post?.readTime),
+    imageUrl:
+      typeof post?.imageUrl === 'string' && post.imageUrl.trim()
+        ? post.imageUrl.trim()
+        : undefined,
+    tags: tags.length > 0 ? tags : ['Блог'],
+    likes,
+    authorId: post?.authorId,
+    author: post?.author,
+    createdAt,
+    updatedAt: post?.updatedAt || createdAt,
+  };
 }
 
 function toPublicUser(user) {
@@ -450,12 +569,15 @@ async function createAndDispatchOtp(email) {
 
 app.get('/api/posts', async (_req, res) => {
   const db = await readDb();
-  res.json(db.posts || []);
+  const normalized = (db.posts || []).map(normalizePostRecord);
+  res.json(normalized);
 });
 
 app.get('/api/posts/mine', verifyAccessToken, async (req, res) => {
   const db = await readDb();
-  const mine = (db.posts || []).filter((post) => post.authorId === req.user.id);
+  const mine = (db.posts || [])
+    .filter((post) => post.authorId === req.user.id)
+    .map(normalizePostRecord);
   res.json(mine);
 });
 
@@ -499,7 +621,7 @@ app.post(
   async (req, res) => {
     const title = String(req.body?.title || '').trim();
     const excerpt = String(req.body?.excerpt || '').trim();
-    const content = String(req.body?.content || excerpt).trim();
+    const content = normalizeContentParagraphs(req.body?.content, excerpt);
     const imageUrl = req.body?.imageUrl ? String(req.body.imageUrl).trim() : '';
 
     if (!title || !excerpt) {
@@ -509,18 +631,36 @@ app.post(
       return res.status(400).json({ message: 'Недопустиме посилання на обкладинку.' });
     }
 
+    const category = normalizeCategory(req.body?.category);
+    const categoryLabel =
+      String(req.body?.categoryLabel || '').trim() ||
+      CATEGORY_LABELS.get(category) ||
+      'Frontend';
+    const tags = normalizeTags(req.body?.tags);
+    const codeSnippet =
+      typeof req.body?.codeSnippet === 'string' && req.body.codeSnippet.trim()
+        ? req.body.codeSnippet
+        : undefined;
+
     const nowIso = new Date().toISOString();
-    const newPost = {
+    const newPost = normalizePostRecord({
       id: `post_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
       title,
       excerpt,
       content,
+      codeSnippet,
+      category,
+      categoryLabel,
+      date: String(req.body?.date || '').trim() || formatUkDate(nowIso),
+      readTime: calculateReadTime(content, req.body?.readTime),
       imageUrl: imageUrl || undefined,
+      tags: tags.length > 0 ? tags : ['Блог'],
+      likes: Math.max(0, Number(req.body?.likes) || 0),
       authorId: req.user.id,
       author: req.user.name || req.user.email,
       createdAt: nowIso,
       updatedAt: nowIso,
-    };
+    });
 
     await updateDb((draft) => {
       draft.posts.unshift(newPost);
@@ -530,9 +670,33 @@ app.post(
   }
 );
 
+app.post(
+  '/api/posts/:id/like',
+  createRateLimiter(60_000, 60),
+  async (req, res) => {
+    const delta = Number(req.body?.delta) === -1 ? -1 : 1;
+    let updatedPost = null;
+
+    await updateDb((draft) => {
+      const target = (draft.posts || []).find((p) => String(p.id) === String(req.params.id));
+      if (!target) return;
+      const currentLikes = Math.max(0, Number(target.likes) || 0);
+      target.likes = Math.max(0, currentLikes + delta);
+      target.updatedAt = new Date().toISOString();
+      updatedPost = normalizePostRecord(target);
+    });
+
+    if (!updatedPost) {
+      return res.status(404).json({ message: 'Пост не знайдено.' });
+    }
+
+    res.json({ post: updatedPost, likes: updatedPost.likes });
+  }
+);
+
 app.patch('/api/posts/:id', verifyAccessToken, async (req, res) => {
   const db = await readDb();
-  const existing = (db.posts || []).find((p) => p.id === req.params.id);
+  const existing = (db.posts || []).find((p) => String(p.id) === String(req.params.id));
   if (!existing) {
     return res.status(404).json({ message: 'Пост не знайдено.' });
   }
@@ -551,7 +715,7 @@ app.patch('/api/posts/:id', verifyAccessToken, async (req, res) => {
 
   let updatedPost = null;
   await updateDb((draft) => {
-    const target = draft.posts.find((p) => p.id === req.params.id);
+    const target = draft.posts.find((p) => String(p.id) === String(req.params.id));
     if (!target) return;
 
     if (req.body?.title !== undefined) {
@@ -563,13 +727,42 @@ app.patch('/api/posts/:id', verifyAccessToken, async (req, res) => {
       if (excerpt) target.excerpt = excerpt;
     }
     if (req.body?.content !== undefined) {
-      target.content = String(req.body.content).trim();
+      target.content = normalizeContentParagraphs(req.body.content, target.excerpt);
+    }
+    if (req.body?.codeSnippet !== undefined) {
+      const snippet = String(req.body.codeSnippet || '');
+      target.codeSnippet = snippet.trim() ? snippet : undefined;
+    }
+    if (req.body?.category !== undefined) {
+      const category = normalizeCategory(req.body.category);
+      target.category = category;
+      target.categoryLabel =
+        String(req.body?.categoryLabel || '').trim() ||
+        CATEGORY_LABELS.get(category) ||
+        'Frontend';
+    } else if (req.body?.categoryLabel !== undefined) {
+      const label = String(req.body.categoryLabel || '').trim();
+      if (label) target.categoryLabel = label;
+    }
+    if (req.body?.tags !== undefined) {
+      const tags = normalizeTags(req.body.tags);
+      target.tags = tags.length > 0 ? tags : ['Блог'];
+    }
+    if (req.body?.readTime !== undefined) {
+      target.readTime = calculateReadTime(
+        normalizeContentParagraphs(target.content, target.excerpt),
+        req.body.readTime
+      );
+    }
+    if (req.body?.likes !== undefined) {
+      target.likes = Math.max(0, Number(req.body.likes) || 0);
     }
     if (req.body?.imageUrl !== undefined) {
       target.imageUrl = nextImageUrl || undefined;
     }
+
     target.updatedAt = new Date().toISOString();
-    updatedPost = target;
+    updatedPost = normalizePostRecord(target);
   });
 
   res.json({ post: updatedPost });
@@ -577,7 +770,7 @@ app.patch('/api/posts/:id', verifyAccessToken, async (req, res) => {
 
 app.delete('/api/posts/:id', verifyAccessToken, async (req, res) => {
   const db = await readDb();
-  const existing = (db.posts || []).find((p) => p.id === req.params.id);
+  const existing = (db.posts || []).find((p) => String(p.id) === String(req.params.id));
   if (!existing) {
     return res.status(404).json({ message: 'Пост не знайдено.' });
   }
@@ -589,7 +782,7 @@ app.delete('/api/posts/:id', verifyAccessToken, async (req, res) => {
   }
 
   await updateDb((draft) => {
-    draft.posts = draft.posts.filter((p) => p.id !== req.params.id);
+    draft.posts = draft.posts.filter((p) => String(p.id) !== String(req.params.id));
   });
 
   res.json({ ok: true, id: req.params.id });
@@ -694,6 +887,39 @@ app.post('/api/auth/verify-email', createRateLimiter(60_000, 10), async (req, re
       return res.status(404).json({ message: 'Користувача не знайдено.' });
     }
     return res.json({ ok: true, user: toPublicUser(updatedUser), verificationMode: 'disabled' });
+  }
+
+  if (EMAIL_VERIFICATION_MODE === 'stub') {
+    const normalizedCode = code || 'stub-demo';
+    const check = await verifyAndConsumeOtp(
+      email,
+      normalizedCode,
+      EMAIL_VERIFICATION_MODE,
+      Date.now(),
+      { allowStubBypass: true }
+    );
+
+    if (!check.ok && check.status === 429) {
+      return res.status(check.status).json({ message: check.message });
+    }
+
+    let updatedUser = null;
+    await updateDb((draft) => {
+      const target = draft.users.find((u) => u.email.toLowerCase() === email);
+      if (!target) return;
+      target.emailVerified = true;
+      updatedUser = target;
+    });
+
+    if (!updatedUser) {
+      return res.status(404).json({ message: 'Користувача не знайдено.' });
+    }
+
+    return res.json({
+      ok: true,
+      user: toPublicUser(updatedUser),
+      verificationMode: 'stub',
+    });
   }
 
   const check = await verifyAndConsumeOtp(email, code, EMAIL_VERIFICATION_MODE);
