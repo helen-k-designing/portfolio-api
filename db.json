@@ -40,16 +40,6 @@
       "emailVerified": true,
       "bio": "",
       "passwordHash": "scrypt$2795406b104cd0aae8a3863fb315a690$6cbfcad4295c111b6de324f153ee6925f7a276958b88f991e9cd42fca0cd2365bfc4be02a40b4365ef13d35c6b8c424446fce02ddd734afffe156dddfac8cf5d"
-    },
-    {
-      "id": "u_1797966987056",
-      "name": "hhdjf",
-      "firstName": "hhdjf",
-      "email": "demarko.helen@gmail.com",
-      "passwordHash": "scrypt$5caa5a1ae68df6866ebd98de399b6cd2$dbb046f04846104d0719da79c583213e3642269dfe5b43b87d1206137917899b5104cbb3793d3fb28cab8b0404fa5cf3bea567cb901160b616f06d1ef5684edb",
-      "role": "user",
-      "emailVerified": true,
-      "bio": ""
     }
   ],
   "posts": [
