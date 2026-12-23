@@ -250,6 +250,52 @@ function verifyPassword(password, storedHash) {
   };
 }
 
+function normalizeBirthDate(rawBirthDate) {
+  if (rawBirthDate === undefined) {
+    return { provided: false, valid: true, value: undefined };
+  }
+  if (rawBirthDate === null) {
+    return { provided: true, valid: true, value: undefined };
+  }
+  if (typeof rawBirthDate !== 'string') {
+    return { provided: true, valid: false, value: undefined };
+  }
+
+  const trimmed = rawBirthDate.trim();
+  if (!trimmed) {
+    return { provided: true, valid: true, value: undefined };
+  }
+
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (!match) {
+    return { provided: true, valid: false, value: undefined };
+  }
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(Date.UTC(year, month - 1, day));
+
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  ) {
+    return { provided: true, valid: false, value: undefined };
+  }
+
+  const now = new Date();
+  const todayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const minUtc = Date.UTC(1900, 0, 1);
+  const valueUtc = date.getTime();
+
+  if (valueUtc < minUtc || valueUtc > todayUtc) {
+    return { provided: true, valid: false, value: undefined };
+  }
+
+  return { provided: true, valid: true, value: trimmed };
+}
+
 async function readDb() {
   try {
     const raw = await fs.readFile(DB_PATH, 'utf8');
@@ -1041,11 +1087,16 @@ app.get('/api/profile', verifyAccessToken, (req, res) => {
 app.patch('/api/profile', verifyAccessToken, async (req, res) => {
   const firstName = String(req.body?.firstName || '').trim();
   const lastName = String(req.body?.lastName || '').trim();
-  const birthDate = req.body?.birthDate ? String(req.body.birthDate).trim() : undefined;
+  const birthDateCheck = normalizeBirthDate(req.body?.birthDate);
   const bio = req.body?.bio !== undefined ? String(req.body.bio).trim() : undefined;
 
   if (!firstName) {
     return res.status(400).json({ message: 'Ім’я обов’язкове.' });
+  }
+  if (!birthDateCheck.valid) {
+    return res
+      .status(400)
+      .json({ message: 'Некоректна дата народження. Використовуйте формат РРРР-ММ-ДД.' });
   }
 
   let updatedPublicUser = null;
@@ -1055,7 +1106,7 @@ app.patch('/api/profile', verifyAccessToken, async (req, res) => {
     target.firstName = firstName;
     target.lastName = lastName || undefined;
     target.name = [firstName, lastName].filter(Boolean).join(' ');
-    if (birthDate !== undefined) target.birthDate = birthDate || undefined;
+    if (birthDateCheck.provided) target.birthDate = birthDateCheck.value;
     if (bio !== undefined) target.bio = bio;
     updatedPublicUser = toPublicUser(target);
   });

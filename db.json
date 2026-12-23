@@ -1,26 +1,6 @@
 {
   "users": [
     {
-      "id": "u_user",
-      "name": "User Demo",
-      "firstName": "User",
-      "lastName": "Demo",
-      "email": "user@local.demo",
-      "password": "password123",
-      "role": "user",
-      "bio": "Звичайний користувач"
-    },
-    {
-      "id": "u_admin",
-      "name": "Admin Demo",
-      "firstName": "Admin",
-      "lastName": "Demo",
-      "email": "admin@local.demo",
-      "password": "password123",
-      "role": "admin",
-      "bio": "Модератор контенту"
-    },
-    {
       "id": "u_1797909513048",
       "name": "Олена",
       "firstName": "Олена",

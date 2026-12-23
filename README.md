@@ -1,14 +1,15 @@
 # Portfolio API
 
-Express-бекенд для проєкту портфоліо (`new-portfolio`): авторизація, сесії, CSRF-захист та базові маршрути постів. Призначений для розгортання як окремого Node.js-сервісу (наприклад, на Render) у парі з фронтендом на GitHub Pages або Cloudflare Pages.
+Express-бекенд для проєкту портфоліо (`new-portfolio`): автентифікація (access-сесії та `HttpOnly` refresh-cookie з CSRF-перевіркою), OTP-верифікація email, керування профілем і ролями (`user`, `admin`, `developer`), CRUD для постів та завантаження обкладинок. Призначений для розгортання як окремого Node.js-сервісу (наприклад, на Render) у парі з фронтендом на Cloudflare Pages або GitHub Pages.
 
 ## Структура проєкту
 
-* `server.js` — Express API, маршрути авторизації, сесій та постів
-* `sessionStore.js` — керування сесіями
-* `session.json` — початковий файл стану сесій
+* `server.js` — Express API, маршрути автентифікації, профілю, адміністрування, постів та завантаження обкладинок
+* `sessionStore.js` — керування access-сесіями, refresh-токенами, rate-limit та OTP-записами
+* `session.json` — початковий файл стану сесій (у репозиторії має бути без активних токенів)
 * `db.json` — локальне JSON-сховище користувачів і стартових постів
-* `package.json` / `package-lock.json` — залежності та скрипт запуску
+* `uploads/covers/` — директорія для завантажених обкладинок постів
+* `package.json` / `package-lock.json` — залежності (`cors`, `express`, `multer`) та скрипт запуску
 
 ## Змінні оточення
 
@@ -16,7 +17,10 @@ Express-бекенд для проєкту портфоліо (`new-portfolio`):
 
 ```env
 NODE_ENV=production
+PORT=3000
 EMAIL_VERIFICATION_MODE=disabled
-CORS_ORIGINS=https://<your-username>.github.io
+CORS_ORIGINS=[https://helen-k-portfolio.pages.dev](https://helen-k-portfolio.pages.dev)
 COOKIE_SAMESITE=none
 COOKIE_SECURE=true
+RESEND_API_KEY=
+MAIL_FROM=Onboarding <onboarding@resend.dev>
