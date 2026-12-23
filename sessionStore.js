@@ -12,6 +12,8 @@ const REFRESH_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const OTP_TTL_MS = 15 * 60 * 1000;
 const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
 const OTP_MAX_ATTEMPTS = 5;
+const RESET_TTL_MS = 15 * 60 * 1000;
+const RESET_MAX_ATTEMPTS = 5;
 const CLEANUP_INTERVAL_MS = 15 * 60 * 1000;
 
 const sessions = new Map();
@@ -19,17 +21,18 @@ const rateBuckets = new Map();
 
 let refreshTokens = [];
 let emailVerifications = [];
+let passwordResetTokens = [];
 let writeQueue = Promise.resolve();
 let cleanupTimer = null;
 
-function hashOtpCode(code, salt) {
+function hashSecretCode(code, salt) {
   return crypto.scryptSync(String(code), salt, 32).toString('hex');
 }
 
-function verifyOtpCode(code, salt, expectedHex) {
+function verifySecretCode(code, salt, expectedHex) {
   if (!code || !salt || !expectedHex) return false;
   const expected = Buffer.from(expectedHex, 'hex');
-  const actual = Buffer.from(hashOtpCode(code, salt), 'hex');
+  const actual = Buffer.from(hashSecretCode(code, salt), 'hex');
   if (expected.length !== actual.length) return false;
   return crypto.timingSafeEqual(expected, actual);
 }
@@ -57,6 +60,14 @@ function pruneExpired(now = Date.now()) {
     changedPersistent = true;
   }
 
+  const nextResets = passwordResetTokens.filter(
+    (item) => item && item.expiresAt > now
+  );
+  if (nextResets.length !== passwordResetTokens.length) {
+    passwordResetTokens = nextResets;
+    changedPersistent = true;
+  }
+
   for (const [key, bucket] of rateBuckets.entries()) {
     const fresh = bucket.filter((entry) => entry.expiresAt > now);
     if (fresh.length === 0) {
@@ -74,6 +85,7 @@ async function persistToDisk() {
     {
       refreshTokens,
       emailVerifications,
+      passwordResetTokens,
     },
     null,
     2
@@ -127,12 +139,16 @@ export async function initSessionStore() {
     emailVerifications = Array.isArray(parsed.emailVerifications)
       ? parsed.emailVerifications
       : [];
+    passwordResetTokens = Array.isArray(parsed.passwordResetTokens)
+      ? parsed.passwordResetTokens
+      : [];
   } catch (err) {
     if (err?.code !== 'ENOENT') {
       throw err;
     }
     refreshTokens = [];
     emailVerifications = [];
+    passwordResetTokens = [];
     await persistToDisk();
   }
 
@@ -221,6 +237,18 @@ export async function revokeRefreshToken(token) {
   });
 }
 
+export async function revokeAllUserSessions(userId) {
+  if (!userId) return;
+  for (const [token, session] of sessions.entries()) {
+    if (session?.userId === userId) {
+      sessions.delete(token);
+    }
+  }
+  await enqueueStoreWrite(() => {
+    refreshTokens = refreshTokens.filter((item) => item.userId !== userId);
+  });
+}
+
 export function getOtpCooldownRemainingMs(email, now = Date.now()) {
   const normalizedEmail = String(email || '').trim().toLowerCase();
   if (!normalizedEmail) return 0;
@@ -236,7 +264,7 @@ export async function createOtpRecord(email, now = Date.now()) {
   const normalizedEmail = String(email || '').trim().toLowerCase();
   const code = String(crypto.randomInt(100000, 1000000));
   const salt = crypto.randomBytes(16).toString('hex');
-  const codeHash = hashOtpCode(code, salt);
+  const codeHash = hashSecretCode(code, salt);
   const expiresAt = now + OTP_TTL_MS;
   const resendAvailableAt = now + OTP_RESEND_COOLDOWN_MS;
 
@@ -284,7 +312,7 @@ export async function verifyAndConsumeOtp(
   const isCodeValid =
     mode === 'stub' && allowStubBypass
       ? /^\d{6}$/.test(normalizedCode) || normalizedCode === 'stub-demo'
-      : verifyOtpCode(normalizedCode, record.salt, record.codeHash);
+      : verifySecretCode(normalizedCode, record.salt, record.codeHash);
 
   if (!isCodeValid) {
     await enqueueStoreWrite(() => {
@@ -298,6 +326,65 @@ export async function verifyAndConsumeOtp(
 
   await enqueueStoreWrite(() => {
     emailVerifications = emailVerifications.filter(
+      (item) => item.email.toLowerCase() !== normalizedEmail
+    );
+  });
+
+  return { ok: true };
+}
+
+export async function createPasswordResetRecord(email, now = Date.now()) {
+  const normalizedEmail = String(email || '').trim().toLowerCase();
+  const code = String(crypto.randomInt(100000, 1000000));
+  const salt = crypto.randomBytes(16).toString('hex');
+  const codeHash = hashSecretCode(code, salt);
+  const expiresAt = now + RESET_TTL_MS;
+
+  await enqueueStoreWrite(() => {
+    passwordResetTokens = passwordResetTokens.filter(
+      (item) => item.email.toLowerCase() !== normalizedEmail
+    );
+    passwordResetTokens.push({
+      email: normalizedEmail,
+      salt,
+      codeHash,
+      expiresAt,
+      attempts: 0,
+    });
+  });
+
+  return { code, expiresAt };
+}
+
+export async function verifyAndConsumePasswordReset(email, code, now = Date.now()) {
+  const normalizedEmail = String(email || '').trim().toLowerCase();
+  const normalizedCode = String(code || '').trim();
+
+  pruneExpired(now);
+  const record = passwordResetTokens.find(
+    (item) => item.email.toLowerCase() === normalizedEmail
+  );
+
+  if (!record || record.expiresAt <= now) {
+    return { ok: false, status: 400, message: 'Код відновлення відсутній або прострочений.' };
+  }
+
+  if (record.attempts >= RESET_MAX_ATTEMPTS) {
+    return { ok: false, status: 429, message: 'Перевищено ліміт спроб. Запитайте новий код.' };
+  }
+
+  if (!verifySecretCode(normalizedCode, record.salt, record.codeHash)) {
+    await enqueueStoreWrite(() => {
+      const target = passwordResetTokens.find(
+        (item) => item.email.toLowerCase() === normalizedEmail
+      );
+      if (target) target.attempts += 1;
+    });
+    return { ok: false, status: 400, message: 'Невірний код відновлення.' };
+  }
+
+  await enqueueStoreWrite(() => {
+    passwordResetTokens = passwordResetTokens.filter(
       (item) => item.email.toLowerCase() !== normalizedEmail
     );
   });
